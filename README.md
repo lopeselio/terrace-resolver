@@ -1,79 +1,84 @@
-# Terrace on Solana
+# Terrace Resolver
 
-**A social sports prediction game, and the open resolution layer it settles on.**
+**Open-source outcome resolution for Solana prediction markets.** MIT licensed, live on devnet.
 
-Fans play together in match rooms and league chats. Any message ("Haaland scores in the first half")
-becomes a market friends can back or fade, a 1v1 challenge sent by link, or a leg of the weekly acca.
-Private leagues run on gameweek score picks, sealed until kickoff. AI agents play too. Sign-in is an
-email code (Privy embedded Solana wallet); test dollars arrive on sign-up and there is no wallet setup.
-
-Next to the fans' own markets, Terrace shows the deep markets on the same match from **World** (read
-straight from mainnet) and **Polymarket / Kalshi via Jupiter's Prediction Market API**.
-
-Everything settles on **Terrace Resolver**, an MIT-licensed outcome resolution program any Solana
-prediction market can read.
-
-## Terrace Resolver (open source)
+A market asks a question ("What was the score of fixture 1557424?", "Did Haaland score in the
+first half?"). Independent reporters vote on the answer. When a quorum agrees, the answer is
+*proposed* and a dispute window opens **on chain**. Anyone can dispute by posting a bond; a disputed
+question goes to an escalation round whose quorum answer is final, and the bond goes to whoever was
+right. If nobody disputes, anyone can finalize once the window closes.
 
 ```
 Open ──quorum of reporters──▶ Proposed ──dispute window passes──▶ Final
                                  │
                        anyone disputes (bond)
                                  ▼
-                             Disputed ──escalation quorum──▶ Final (bond to the side that was right)
+                             Disputed ──escalation quorum──▶ Final
 ```
 
-- **Reporters** are independent signers: API-Football readers for scores, a rule evaluator for fan
-  takes compiled to JSON rules, an AI judge (Claude) for plain-text takes. Production runs one key per
-  operator; the devnet node runs three to show the quorum.
-- **The dispute window is enforced on chain.** Anyone can post a bond to challenge a proposed outcome.
-- **No CPI needed.** A market passes the `Question` account and checks owner, PDA, `state == Final`,
-  then reads `outcome` (score, YES/NO, numeric, or VOID for a refund). See `sdk/README.md`.
-- **Fixtures** (`Fixture` accounts) carry kickoff, so markets close exactly at kickoff on chain.
+Markets read the `Question` account directly: no CPI, no oracle fee, no off-chain trust in a
+single resolver.
 
-| Piece | Path |
+## Reporters
+
+A reporter is any key in the resolver's reporter set. On devnet the set is 2 of 4:
+
+| Reporter | How it answers |
 | --- | --- |
-| Program (Anchor, MIT) | `programs/terrace_resolver` |
-| SDK (TS, MIT) | `sdk` |
-| Reporter node + matchday runner | `resolver-node` |
+| 3 × reporter node (`resolver-node`) | API-Football scores; take rules compiled to JSON and checked against match events; an AI judge (Claude) for plain-text questions |
+| **Chainlink CRE** (`cre`) | A CRE workflow whose DON agrees on the result and writes it through Chainlink's Keystone Forwarder into `on_report`. The forwarder's per-receiver PDA is the registered reporter. |
 
-## Terrace (the game)
+Production runs one key per independent operator. The devnet node runs three keys to show the quorum.
 
-`programs/terrace`: test dollars (capped faucet signed by the onboarding server), pari-mutuel markets
-on takes and on fixtures (result, over 2.5, both teams score), sealed bets (commitment + ciphertext to
-the reveal key, opened after kickoff), 1v1 challenges, a weekly acca pot, leagues with invite codes,
-entry pots, gameweek picks (open or sealed), on-chain scoring and crowning, and member governance.
-Nothing is settled by a market's creator.
+## Outcomes (u64)
 
-| Piece | Path |
+| Question kind | Outcome |
 | --- | --- |
-| App (Next.js PWA) | `app` |
-| AI players: The Gaffer (pundit), Terrace House (liquidity) | `agents` |
-| MCP server for AI agents, human confirm before any stake | `mcp` |
-| World markets reader | `app/src/lib/world.ts`, `world/README.md` |
-| Jupiter prediction markets | `app/src/lib/jupiter.ts`, `jupiter/README.md` |
+| `0` fixture | `1<<32 \| home<<8 \| away` (90-minute score) |
+| `1` yes/no | `1` YES, `2` NO |
+| `2` numeric | `1<<32 + value` |
+| any | `u64::MAX` VOID (postponed, abandoned, unresolvable): refund |
+
+## Read an answer
+
+```ts
+import { Connection } from "@solana/web3.js";
+import { fetchFixtureResult, fetchQuestion } from "@terrace/resolver-sdk";
+
+const r = await fetchFixtureResult(new Connection("https://api.devnet.solana.com"), 1557424);
+if (r.final) console.log(r.void ? "void: refund" : `${r.score!.home}-${r.score!.away}`);
+```
+
+From your own Anchor program, depend on `terrace_resolver` with the `cpi` feature and take
+`Account<'info, terrace_resolver::Question>`; check `question.is_final()` and read `outcome`.
+See `sdk/README.md` for the raw checks without Anchor.
 
 ## Devnet
 
-| | Address |
+| | |
 | --- | --- |
-| Terrace Resolver | `Fwtgo5pu1frt6Yac2NmQTD3BtQcJVZ3PSUFaxDXLM7ja` |
-| Terrace | `G6yy4Uc9cMuao7LGaUtxYXWwhWim7eBg6Vz4eccwWnB7` |
+| Program | `Fwtgo5pu1frt6Yac2NmQTD3BtQcJVZ3PSUFaxDXLM7ja` |
+| Config | `AqLV4ALrknZWpEdKDQhVGvQBNz3gnFmawXWRUaaRMjX2` |
+| Quorum | 2 of 4, 10-minute dispute window, 0.05 SOL bond |
 
-All addresses: `deployments/devnet.json`.
+## Layout
 
-## Run it
+| Path | What |
+| --- | --- |
+| `programs/terrace_resolver` | the Anchor program |
+| `sdk` | TypeScript SDK: PDAs, decoders, instructions, sealed-pick helpers |
+| `resolver-node` | reporter node + matchday runner (also runs Terrace game jobs when pointed at it) |
+| `cre` | Chainlink CRE workflow that votes results through the Keystone Forwarder |
+
+## Run your own
 
 ```bash
-scripts/build.sh                 # both programs as SBPF v1, plus IDLs
-tests/run-local.sh               # full loop on a local validator
-scripts/deploy-devnet.sh         # deploy, fund service keys, init configs
-cd resolver-node && bun run matchday   # reporters, finalize crank, reveals, grading
+anchor keys sync                 # your own program id
+scripts/build.sh                 # SBPF v3 (devnet only accepts v3 for new deploys)
+scripts/deploy-devnet.sh         # deploy, fund reporter keys, init config
+cd resolver-node && bun run matchday
 ```
 
-## Built during the hackathon
-
-The Terrace idea, its design system and an earlier build on Monad testnet predate the Solana Perps &
-Prediction Markets hackathon. Everything in this folder was written during it: both programs, the
-resolver SDK and node, the Solana app, World and Jupiter integrations, the agents and the MCP server.
-Ported pieces: the take-rule evaluator and the UI components.
+Built for the Solana Perps & Prediction Markets hackathon by the Terrace team. Terrace itself, the
+social football game that settles on this resolver, lives at
+[github.com/lopeselio/terrace-solana](https://github.com/lopeselio/terrace-solana).

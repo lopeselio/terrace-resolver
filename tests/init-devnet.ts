@@ -22,7 +22,7 @@ const CRE_FORWARDER_STATE = new PublicKey(process.env.CRE_FORWARDER_STATE ?? "5T
 const creReporter = PublicKey.findProgramAddressSync(
   [Buffer.from("forwarder"), CRE_FORWARDER_STATE.toBuffer(), resolver.programId.toBuffer()], CRE_FORWARDER)[0];
 const reporters = [...["reporter-1", "reporter-2", "reporter-3"].map((n) => key(n).publicKey), creReporter];
-const minter = key("onboarding").publicKey;
+const minter = process.env.WITH_GAME ? key("onboarding").publicKey : PublicKey.default;
 const reveal = key("reporter-1").publicKey;
 const pda = (p: PublicKey, s: string) => PublicKey.findProgramAddressSync([Buffer.from(s)], p)[0];
 
@@ -33,7 +33,7 @@ if (!(await conn.getAccountInfo(pda(resolver.programId, "config")))) {
   const same = cfg.reporters.length === reporters.length && cfg.reporters.every((r: PublicKey, i: number) => r.equals(reporters[i]));
   console.log(same ? "resolver config exists" : "reporters updated: " + await resolver.methods.setReporters(reporters, 2).accounts({ admin: admin.publicKey }).rpc());
 }
-if (!(await conn.getAccountInfo(pda(terrace.programId, "game")))) {
+if (process.env.WITH_GAME && !(await conn.getAccountInfo(pda(terrace.programId, "game")))) {
   console.log("game config:", await terrace.methods.initGame(minter, reveal).accounts({ admin: admin.publicKey }).rpc());
 } else console.log("game config exists");
 

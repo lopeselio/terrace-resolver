@@ -1,0 +1,18 @@
+[
+  {
+    "name": "API-Football",
+    "url": "https://v3.football.api-sports.io/fixtures?id={fixture}",
+    "headers": { "x-apisports-key": "$API_FOOTBALL_KEY" },
+    "void": { "path": "response[0].fixture.status.short", "in": ["PST", "CANC", "ABD", "AWD", "WO"] },
+    "ready": { "path": "response[0].fixture.status.short", "in": ["FT", "AET", "PEN"] },
+    "outcome": { "type": "score", "home": "response[0].score.fulltime.home", "away": "response[0].score.fulltime.away" }
+  },
+  {
+    "name": "football-data.org",
+    "url": "https://api.football-data.org/v4/matches/{match}",
+    "headers": { "X-Auth-Token": "$FOOTBALL_DATA_KEY" },
+    "void": { "path": "status", "in": ["POSTPONED", "CANCELLED", "SUSPENDED"] },
+    "ready": { "path": "status", "in": ["FINISHED"] },
+    "outcome": { "type": "score", "home": "score.regularTime.home", "away": "score.regularTime.away" }
+  }
+]

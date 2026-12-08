@@ -1,0 +1,22 @@
+[
+  {
+    "name": "CoinGecko",
+    "url": "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
+    "outcome": {
+      "type": "compare",
+      "path": "bitcoin.usd",
+      "op": ">=",
+      "value": 100000
+    }
+  },
+  {
+    "name": "Coinbase",
+    "url": "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+    "outcome": {
+      "type": "compare",
+      "path": "data.amount",
+      "op": ">=",
+      "value": 100000
+    }
+  }
+]

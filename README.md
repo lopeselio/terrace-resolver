@@ -30,6 +30,49 @@ A reporter is any key in the resolver's reporter set. On devnet the set is 2 of 
 
 Production runs one key per independent operator. The devnet node runs three keys to show the quorum.
 
+## Any API can report
+
+A reporter is just an ed25519 key, and there are three ways for it to vote:
+
+| Path | Who it suits |
+| --- | --- |
+| `vote`: the reporter signs a transaction | a node that holds SOL |
+| `on_report`: through Chainlink CRE's Keystone Forwarder | a CRE workflow and its DON |
+| `submit_attestation`: the reporter signs a 92-byte message off chain, **anyone relays it** | any API, data vendor, exchange settlement feed, HSM, TEE or other oracle network |
+
+The attestation is `"TERRACE_RESOLVER_V1" || program id || question || round (u8) || outcome (u64 LE)`.
+The relayer puts a native Ed25519 verify instruction right before `submit_attestation`, and the
+program checks that the proof covers exactly that message and that the key is a registered reporter.
+Because the message names the program, the question and the voting round, a signature can't be
+replayed on another question, after a dispute, or on another deployment. The signer needs no
+wallet and no SOL.
+
+```ts
+import { attestationMessage, submitAttestationIxs } from "@terrace/resolver-sdk";
+// on the API's side: sign with its own key, however it keeps it
+const sig = ed25519.sign(attestationMessage(question, round, YES), apiSecretKey);
+// anyone: relay it
+await send(submitAttestationIxs({ signer: apiPubkey, signature: sig, question, round, outcome: YES, disputer, treasury }), [payer]);
+```
+
+**No code per provider.** `resolver-node/sources/*.json` describes a REST API as data: URL, auth
+header (`"$ENV_NAME"`, read from the environment), JSON paths, which states mean "ready" or "void",
+and how fields become an outcome (`score`, `yesno`, `compare`, `numeric`). The node reads every
+source and only signs when at least two agree and none disagree, so one wrong or dead API can't
+settle a market. Examples: `sources/football.json` (API-Football + football-data.org) and
+`sources/price.json` (CoinGecko + Coinbase).
+
+```bash
+cd resolver-node
+bun src/attest.ts check sources/football.json <question> fixture=1557424 match=537785
+bun src/attest.ts sign  sources/football.json <question> fixture=1557424 match=537785   # ATTEST_KEY signs, RELAYER_KEY pays
+bun src/attest.ts relay <question> <outcome> <signer> <signature>                     # a signature made elsewhere
+```
+
+**Liveness.** If no quorum ever forms, anyone can call `void_stale` a week after the question's
+`not_before`: it settles VOID, every market refunds, and a pending dispute bond goes back to the
+disputer. Nothing stays locked because a provider went away.
+
 ## Outcomes (u64)
 
 | Question kind | Outcome |
@@ -73,6 +116,7 @@ See `sdk/README.md` for the raw checks without Anchor.
 ## Run your own
 
 ```bash
+tests/run-local.sh               # resolver-only loop on a local validator: votes, disputes, attestations, stale voids
 anchor keys sync                 # your own program id
 scripts/build.sh                 # SBPF v3 (devnet only accepts v3 for new deploys)
 scripts/deploy-devnet.sh         # deploy, fund reporter keys, init config
